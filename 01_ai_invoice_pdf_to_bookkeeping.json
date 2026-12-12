@@ -1,0 +1,309 @@
+{
+  "name": "01 - AI Invoice PDF to Bookkeeping Ledger",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 01 \u2014 AI Invoice PDF to Google Sheets Bookkeeping\n1. Connect **Gmail OAuth2**, **OpenAI API**, and **Google Sheets OAuth2**.\n2. Import `Invoices_Ledger_Template.csv` into a Google Sheet and paste its Spreadsheet ID.\n3. Adjust the high-value alert threshold (`1000`) in the **Check High-Value Invoice** node.\n4. Activate workflow \u2014 incoming invoice PDFs are extracted and logged automatically.",
+        "height": 220,
+        "width": 520,
+        "color": 4
+      },
+      "id": "04d92d5e-63e1-510d-b0d7-7c82af333306",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "has:attachment filename:pdf (invoice OR receipt)"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "f3939fce-ed74-5084-8ee3-1c7026b93407",
+      "name": "Watch Invoice Emails",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        180
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CRED_ID",
+          "name": "Gmail OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "id": "4381a25d-17c2-523a-b686-4d2c67fc871b",
+      "name": "Extract PDF Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        240,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0.0
+        }
+      },
+      "id": "4e0bc8f7-6f7f-529a-9727-cd35d0fe742a",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        400
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_OPENAI_CRED_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Extract structured bookkeeping fields from this invoice text. Return ONLY valid minified JSON with exact keys: vendor, invoice_number, invoice_date, due_date, currency, subtotal, tax, total_amount, category, summary. Use numeric values for subtotal/tax/total_amount and empty string if a text field is missing.\n\nInvoice Text:\n{{ $json.text.slice(0, 8000) }}"
+      },
+      "id": "3d8a95a7-bbf5-52b8-9ea3-d047428bd8b1",
+      "name": "AI Invoice Parser",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.4,
+      "position": [
+        480,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.text || $input.first().json.output || '{}';\nconst cleaned = raw.replace(/```json|```/g, '').trim();\nlet parsed = {};\ntry { parsed = JSON.parse(cleaned); } catch (e) {\n  const m = cleaned.match(/\\{[\\s\\S]*\\}/);\n  parsed = m ? JSON.parse(m[0]) : { vendor: 'PARSE_ERROR', total_amount: 0, summary: raw.slice(0, 200) };\n}\nconst total = Number(String(parsed.total_amount ?? 0).replace(/[^0-9.-]/g, '')) || 0;\nreturn [{\n  json: {\n    logged_at: new Date().toISOString(),\n    vendor: parsed.vendor || 'Unknown',\n    invoice_number: parsed.invoice_number || '',\n    invoice_date: parsed.invoice_date || '',\n    due_date: parsed.due_date || '',\n    currency: parsed.currency || 'USD',\n    subtotal: Number(parsed.subtotal) || 0,\n    tax: Number(parsed.tax) || 0,\n    total_amount: total,\n    category: parsed.category || 'Uncategorized',\n    summary: parsed.summary || '',\n    needs_approval: total >= 1000\n  }\n}];"
+      },
+      "id": "bcee302c-5d7d-5da4-8382-4a74a9bec715",
+      "name": "Validate & Normalize JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_SPREADSHEET_ID",
+          "mode": "id",
+          "cachedResultName": "Invoices_Ledger"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Invoices",
+          "mode": "name",
+          "cachedResultName": "Invoices"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "8d63c533-542c-59a6-8810-f75a0768bde7",
+      "name": "Log to Invoices Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        980,
+        180
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_SHEETS_CRED_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "e68b0d6c-9771-5861-9e8b-38461888908e",
+              "leftValue": "={{ $('Validate & Normalize JSON').item.json.total_amount }}",
+              "rightValue": 1000,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "bc0101ea-922e-5dd3-9e5f-f8e32a332213",
+      "name": "Check High-Value Invoice",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1220,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "finance@yourcompany.com",
+        "subject": "=High-Value Invoice Alert: {{ $('Validate & Normalize JSON').item.json.vendor }} ({{ $('Validate & Normalize JSON').item.json.currency }} {{ $('Validate & Normalize JSON').item.json.total_amount }})",
+        "emailType": "text",
+        "message": "=A high-value invoice was logged automatically:\n\nVendor: {{ $('Validate & Normalize JSON').item.json.vendor }}\nInvoice #: {{ $('Validate & Normalize JSON').item.json.invoice_number }}\nAmount: {{ $('Validate & Normalize JSON').item.json.currency }} {{ $('Validate & Normalize JSON').item.json.total_amount }}\nDue Date: {{ $('Validate & Normalize JSON').item.json.due_date }}\nCategory: {{ $('Validate & Normalize JSON').item.json.category }}\nSummary: {{ $('Validate & Normalize JSON').item.json.summary }}"
+      },
+      "id": "261402de-be71-5ffd-a151-018fb55654b3",
+      "name": "Send High-Value Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1460,
+        120
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_GMAIL_CRED_ID",
+          "name": "Gmail OAuth2"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Watch Invoice Emails": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Text": {
+      "main": [
+        [
+          {
+            "node": "AI Invoice Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Invoice Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Invoice Parser": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalize JSON": {
+      "main": [
+        [
+          {
+            "node": "Log to Invoices Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log to Invoices Sheet": {
+      "main": [
+        [
+          {
+            "node": "Check High-Value Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check High-Value Invoice": {
+      "main": [
+        [
+          {
+            "node": "Send High-Value Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "finance"
+    },
+    {
+      "name": "ai"
+    },
+    {
+      "name": "bookkeeping"
+    }
+  ]
+}
